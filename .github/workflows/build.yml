@@ -16,14 +16,39 @@ permissions:
   contents: read
 
 jobs:
-  # Pull requests: compile the Dockerfile without publishing anything, so a broken base
-  # image or plugin fails here instead of on master. Uses the Dockerfile's default TAG
-  # (the newest release) and a single platform to keep the feedback fast; the release
-  # job below still builds every version for amd64 and arm64.
+  # Pull requests: compile every matrix entry without publishing anything, so a broken
+  # base image or plugin fails here instead of on master. amd64 only to keep the feedback
+  # fast; the release job below builds the same entries for amd64 and arm64.
+  #
+  # `tag` is the published image tag, `base` the fluent/fluentd image it is built from.
+  # They differ for variants: the ES 9 image is the same fluentd base with a different
+  # Elasticsearch client/plugin pair, so it gets a suffixed tag and must never be
+  # published as the plain `base` tag.
+  #
+  # Keep this list in sync with the ARG defaults in the Dockerfile.
   build:
     name: Build (no push)
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    strategy:
+      matrix: &image_matrix
+        include:
+          - tag: v1.17.1-debian-1.0
+            base: v1.17.1-debian-1.0
+            es_gem: 8.18.0
+            es_plugin: "~> 5.4.3"
+          - tag: v1.18-debian-1
+            base: v1.18-debian-1
+            es_gem: 8.18.0
+            es_plugin: "~> 5.4.3"
+          - tag: v1.20.1-debian-1.1
+            base: v1.20.1-debian-1.1
+            es_gem: 8.18.0
+            es_plugin: "~> 5.4.3"
+          - tag: v1.20.1-debian-1.1-es9
+            base: v1.20.1-debian-1.1
+            es_gem: 9.6.0
+            es_plugin: 6.0.0
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -35,7 +60,11 @@ jobs:
           file: Dockerfile
           platforms: linux/amd64
           push: false
-          tags: ${{ github.repository }}:pr-${{ github.event.pull_request.number }}
+          build-args: |
+            TAG=${{ matrix.base }}
+            ES_GEM_VERSION=${{ matrix.es_gem }}
+            ES_PLUGIN_VERSION=${{ matrix.es_plugin }}
+          tags: ${{ github.repository }}:pr-${{ github.event.pull_request.number }}-${{ matrix.tag }}
 
   # On master (merge, schedule or manual dispatch), build and release every version.
   # Images go to GitHub Container Registry and authenticate with the workflow's own
@@ -49,8 +78,7 @@ jobs:
       contents: read
       packages: write
     strategy:
-      matrix:
-        release: [v1.17.1-debian-1.0, v1.18-debian-1, v1.20.1-debian-1.1]
+      matrix: *image_matrix
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -70,5 +98,8 @@ jobs:
           file: Dockerfile
           platforms: linux/amd64, linux/arm64
           push: true
-          build-args: TAG=${{ matrix.release }}
-          tags: ghcr.io/${{ github.repository }}:${{ matrix.release }}
+          build-args: |
+            TAG=${{ matrix.base }}
+            ES_GEM_VERSION=${{ matrix.es_gem }}
+            ES_PLUGIN_VERSION=${{ matrix.es_plugin }}
+          tags: ghcr.io/${{ github.repository }}:${{ matrix.tag }}
